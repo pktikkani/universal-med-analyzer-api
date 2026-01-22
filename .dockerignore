@@ -1,0 +1,82 @@
+# =============================================================================
+# .dockerignore - Optimize Docker build by excluding unnecessary files
+# =============================================================================
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg-info/
+dist/
+build/
+*.egg
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+env/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Git
+.git/
+.gitignore
+.gitattributes
+
+# Documentation (not needed in container)
+docs/
+*.md
+!README.md
+
+# Tests
+tests/
+pytest.ini
+.pytest_cache/
+
+# Environment files (use --env-file instead)
+.env
+.env.local
+.env.aws
+.env.*.example
+
+# Generated test data (if large)
+test_data/*.pdf
+
+# Cache directories
+.cache/
+*.log
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Development scripts
+run.sh
+scripts/
+
+# CI/CD
+.github/
+.gitlab-ci.yml
+
+# Docker files (don't copy other Dockerfiles)
+Dockerfile
+docker-compose.yml
+docker-compose.*.yml
+.dockerignore
+
+# HuggingFace cache (will be downloaded in container)
+.cache/huggingface/
+
+# Temporary files
+*.tmp
+temp/
+tmp/

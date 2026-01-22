@@ -27,7 +27,7 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
 
     # Model Configuration
-    device: Literal["mps", "cuda", "cpu"] = "mps"
+    device: Literal["auto", "mps", "cuda", "cpu"] = "auto"
     max_loaded_models: int = 6
     confidence_threshold: float = 0.65
 

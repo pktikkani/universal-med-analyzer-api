@@ -1,0 +1,127 @@
+# =============================================================================
+# Docker Compose for AWS g5.2xlarge Deployment
+# =============================================================================
+# This configuration is optimized for production deployment on AWS g5.2xlarge
+# with NVIDIA A10G GPU support.
+#
+# Usage:
+#   docker-compose -f docker-compose.aws.yml up -d
+#   docker-compose -f docker-compose.aws.yml logs -f
+#   docker-compose -f docker-compose.aws.yml down
+# =============================================================================
+
+version: '3.8'
+
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.aws
+    image: medical-analyzer-api:latest
+    container_name: medical-analyzer-api
+
+    # GPU Configuration - requires nvidia-container-toolkit
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+    # Port mapping
+    ports:
+      - "8000:8000"
+
+    # Environment variables from .env file
+    env_file:
+      - .env
+
+    # Additional environment overrides
+    environment:
+      - ENVIRONMENT=production
+      - LOG_LEVEL=INFO
+      - DEVICE=auto
+      - MAX_LOADED_MODELS=10
+      - PYTORCH_CUDA_ALLOC_CONF=max_split_size_mb:512
+      - CUDNN_BENCHMARK=1
+
+    # Volume mounts
+    volumes:
+      # Persist HuggingFace model cache across container restarts
+      - huggingface-cache:/app/.cache/huggingface
+
+      # Optional: Mount test data directory (if needed)
+      # - ./test_data:/app/test_data:ro
+
+    # Restart policy
+    restart: unless-stopped
+
+    # Health check
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+    # Logging configuration
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+    # Network
+    networks:
+      - medical-analyzer-network
+
+# Named volumes for persistent data
+volumes:
+  huggingface-cache:
+    driver: local
+
+# Network configuration
+networks:
+  medical-analyzer-network:
+    driver: bridge
+
+# =============================================================================
+# Production Deployment Checklist
+# =============================================================================
+#
+# Before deployment:
+#
+# 1. [ ] Copy .env.aws.example to .env and fill in production values
+# 2. [ ] Install nvidia-container-toolkit on host
+# 3. [ ] Verify GPU is accessible: docker run --rm --gpus all nvidia/cuda:11.8.0-base-ubuntu22.04 nvidia-smi
+# 4. [ ] Build the image: docker-compose -f docker-compose.aws.yml build
+# 5. [ ] Start the service: docker-compose -f docker-compose.aws.yml up -d
+# 6. [ ] Check logs: docker-compose -f docker-compose.aws.yml logs -f
+# 7. [ ] Verify health: curl http://localhost:8000/health
+# 8. [ ] Test API: curl http://localhost:8000/docs
+#
+# =============================================================================
+# Monitoring Commands
+# =============================================================================
+#
+# View logs:
+#   docker-compose -f docker-compose.aws.yml logs -f api
+#
+# Check GPU usage:
+#   nvidia-smi
+#   watch -n 1 nvidia-smi
+#
+# Container stats:
+#   docker stats medical-analyzer-api
+#
+# Execute commands in container:
+#   docker-compose -f docker-compose.aws.yml exec api bash
+#
+# Restart service:
+#   docker-compose -f docker-compose.aws.yml restart api
+#
+# Stop and remove:
+#   docker-compose -f docker-compose.aws.yml down
+#
+# =============================================================================

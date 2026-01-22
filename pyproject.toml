@@ -19,6 +19,14 @@ dependencies = [
     "python-jose[cryptography]>=3.3.0",
     "passlib[bcrypt]>=1.7.4",
     "jinja2>=3.1.4",
+    "reportlab>=4.4.9",
+    # PyTorch - environment-specific builds
+    # macOS (Apple Silicon with MPS support)
+    "torch>=2.1.0; sys_platform == 'darwin'",
+    "torchvision>=0.16.0; sys_platform == 'darwin'",
+    # Linux (CUDA 11.8 for AWS g5.2xlarge)
+    "torch>=2.1.0; sys_platform == 'linux'",
+    "torchvision>=0.16.0; sys_platform == 'linux'",
 ]
 
 [project.optional-dependencies]
@@ -27,4 +35,11 @@ dev = [
     "pytest-asyncio>=0.24.0",
     "black>=24.10.0",
     "ruff>=0.8.0",
+]
+
+# AWS deployment with CUDA support
+# Note: For optimal CUDA performance on AWS g5.2xlarge, install PyTorch with CUDA:
+# uv pip install torch torchvision --index-url https://download.pytorch.org/whl/cu118
+aws = [
+    "nvidia-ml-py>=12.535.0",  # NVIDIA GPU monitoring
 ]

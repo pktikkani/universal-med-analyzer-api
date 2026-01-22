@@ -1,0 +1,148 @@
+# =============================================================================
+# Dockerfile for AWS g5.2xlarge with CUDA Support
+# =============================================================================
+# Multi-stage build for optimized production deployment
+#
+# Features:
+# - NVIDIA CUDA 11.8 base image
+# - Python 3.12 with UV package manager
+# - PyTorch with CUDA support
+# - Optimized layer caching for faster rebuilds
+# - Non-root user for security
+# - Health check endpoint
+#
+# Build: docker build -t medical-analyzer-api -f Dockerfile.aws .
+# Run:   docker run --gpus all -p 8000:8000 --env-file .env medical-analyzer-api
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# Stage 1: Base image with CUDA and Python
+# -----------------------------------------------------------------------------
+FROM nvidia/cuda:11.8.0-cudnn8-runtime-ubuntu22.04 AS base
+
+# Prevent interactive prompts during package installation
+ENV DEBIAN_FRONTEND=noninteractive
+
+# Install Python 3.12 and system dependencies
+RUN apt-get update && apt-get install -y \
+    python3.12 \
+    python3.12-venv \
+    python3.12-dev \
+    python3-pip \
+    curl \
+    git \
+    build-essential \
+    && rm -rf /var/lib/apt/lists/*
+
+# Make python3.12 the default python
+RUN update-alternatives --install /usr/bin/python3 python3 /usr/bin/python3.12 1 \
+    && update-alternatives --install /usr/bin/python python /usr/bin/python3.12 1
+
+# Install UV package manager
+RUN curl -LsSf https://astral.sh/uv/install.sh | sh
+ENV PATH="/root/.cargo/bin:${PATH}"
+
+# -----------------------------------------------------------------------------
+# Stage 2: Dependencies
+# -----------------------------------------------------------------------------
+FROM base AS dependencies
+
+WORKDIR /app
+
+# Copy dependency files
+COPY pyproject.toml ./
+COPY README.md ./
+
+# Create virtual environment and install dependencies
+RUN uv venv --python 3.12 && \
+    . .venv/bin/activate && \
+    uv sync --no-dev
+
+# Install PyTorch with CUDA 11.8 support (override the generic version)
+RUN . .venv/bin/activate && \
+    uv pip install torch torchvision --index-url https://download.pytorch.org/whl/cu118
+
+# Install optional AWS dependencies
+RUN . .venv/bin/activate && \
+    uv pip install nvidia-ml-py
+
+# -----------------------------------------------------------------------------
+# Stage 3: Application
+# -----------------------------------------------------------------------------
+FROM base AS application
+
+# Create non-root user for security
+RUN useradd -m -u 1000 meduser && \
+    mkdir -p /app && \
+    chown -R meduser:meduser /app
+
+WORKDIR /app
+
+# Copy virtual environment from dependencies stage
+COPY --from=dependencies --chown=meduser:meduser /app/.venv /app/.venv
+
+# Copy application code
+COPY --chown=meduser:meduser ./app ./app
+COPY --chown=meduser:meduser ./test_data ./test_data
+
+# Create cache directories for HuggingFace models
+RUN mkdir -p /app/.cache/huggingface && \
+    chown -R meduser:meduser /app/.cache
+
+# Set environment variables
+ENV PATH="/app/.venv/bin:${PATH}" \
+    PYTHONPATH=/app \
+    PYTHONUNBUFFERED=1 \
+    HF_HOME=/app/.cache/huggingface \
+    TRANSFORMERS_CACHE=/app/.cache/huggingface/transformers \
+    # CUDA optimizations
+    CUDA_VISIBLE_DEVICES=0 \
+    PYTORCH_CUDA_ALLOC_CONF=max_split_size_mb:512 \
+    CUDNN_BENCHMARK=1
+
+# Switch to non-root user
+USER meduser
+
+# Expose API port
+EXPOSE 8000
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
+    CMD python -c "import requests; requests.get('http://localhost:8000/health', timeout=5)"
+
+# Run the application
+# Use 4 workers for optimal performance on g5.2xlarge (8 vCPUs)
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "4"]
+
+# =============================================================================
+# Build Instructions
+# =============================================================================
+#
+# 1. Build the image:
+#    docker build -t medical-analyzer-api -f Dockerfile.aws .
+#
+# 2. Test locally with GPU:
+#    docker run --gpus all -p 8000:8000 --env-file .env medical-analyzer-api
+#
+# 3. Check GPU is detected:
+#    docker logs <container-id> | grep "Auto-detected CUDA"
+#
+# 4. Push to registry (optional):
+#    docker tag medical-analyzer-api:latest your-registry/medical-analyzer-api:latest
+#    docker push your-registry/medical-analyzer-api:latest
+#
+# =============================================================================
+# Expected Startup Output
+# =============================================================================
+#
+# ✓ Auto-detected CUDA device: NVIDIA A10G (24.0 GB VRAM)
+# 🚀 Pre-loading 6 core models...
+# [1/6] Loading Disease Recognition Model... ✓ Loaded in 0.8s
+# [2/6] Loading Pharmaceutical Identifier... ✓ Loaded in 0.7s
+# ...
+# 🎉 All 6 core models loaded successfully!
+# Total time: 5.2s
+# Memory usage: 1.2 GB
+# Device: CUDA
+#
+# =============================================================================

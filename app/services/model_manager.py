@@ -124,21 +124,75 @@ class ModelManager:
     def __init__(self):
         """Initialize model manager."""
         self.loaded_models: dict[str, Any] = {}
-        self.device = settings.device
         self.load_times: dict[str, float] = {}
 
         # Create our own ModelLoader instance to manage models
         self.loader = ModelLoader()
 
-        # Verify MPS availability on M4 Max
-        if self.device == "mps":
-            if not torch.backends.mps.is_available():
-                logger.warning("MPS device not available, falling back to CPU")
-                self.device = "cpu"
-            else:
-                logger.info("✓ MPS device (Metal Performance Shaders) is available")
+        # Auto-detect or validate device
+        self.device = self._detect_device()
 
         logger.info(f"ModelManager initialized with device: {self.device}")
+
+    def _detect_device(self) -> str:
+        """
+        Auto-detect the best available device.
+
+        Priority:
+        1. CUDA (NVIDIA GPU) - for AWS g5.2xlarge
+        2. MPS (Apple Silicon) - for M4 Max
+        3. CPU (fallback)
+
+        Returns:
+            Device string: "cuda", "mps", or "cpu"
+        """
+        configured_device = settings.device
+
+        # If user explicitly set a device (not "auto"), validate and use it
+        if configured_device != "auto":
+            if configured_device == "cuda":
+                if torch.cuda.is_available():
+                    logger.info(f"✓ Using configured CUDA device: {torch.cuda.get_device_name(0)}")
+                    return "cuda"
+                else:
+                    logger.warning("CUDA configured but not available, falling back to auto-detection")
+            elif configured_device == "mps":
+                if torch.backends.mps.is_available():
+                    logger.info("✓ Using configured MPS device (Metal Performance Shaders)")
+                    return "mps"
+                else:
+                    logger.warning("MPS configured but not available, falling back to auto-detection")
+            elif configured_device == "cpu":
+                logger.info("✓ Using configured CPU device")
+                return "cpu"
+
+        # Auto-detection mode
+        if torch.cuda.is_available():
+            device_name = torch.cuda.get_device_name(0)
+            memory_gb = torch.cuda.get_device_properties(0).total_memory / 1024**3
+            logger.info(
+                f"✓ Auto-detected CUDA device: {device_name} "
+                f"({memory_gb:.1f} GB VRAM)"
+            )
+            return "cuda"
+        elif torch.backends.mps.is_available():
+            logger.info("✓ Auto-detected MPS device (Metal Performance Shaders)")
+            return "mps"
+        else:
+            logger.info("✓ Using CPU device (no GPU available)")
+            return "cpu"
+
+    def _clear_gpu_cache(self):
+        """Clear GPU cache based on device type."""
+        try:
+            if self.device == "cuda":
+                torch.cuda.empty_cache()
+                logger.info("  ✓ Cleared CUDA cache")
+            elif self.device == "mps":
+                torch.mps.empty_cache()
+                logger.info("  ✓ Cleared MPS cache")
+        except Exception as e:
+            logger.warning(f"  ⚠ Failed to clear GPU cache: {e}")
 
     def preload_core_models(self):
         """Pre-load all 6 core models on startup for instant switching."""
@@ -277,10 +331,10 @@ class ModelManager:
         # Force garbage collection
         gc.collect()
 
-        # Clear MPS cache
-        torch.mps.empty_cache()
+        # Clear GPU cache based on device type
+        self._clear_gpu_cache()
 
-        # Force macOS memory release
+        # Force macOS memory release (only on macOS)
         force_memory_release()
 
         # Give system time to release
@@ -336,11 +390,11 @@ class ModelManager:
             if entity.get("score", 0) >= confidence_threshold:
                 entities.append({
                     "id": len(entities) + 1,
-                    "label": entity["entity_group"],
-                    "text": entity["word"],
-                    "confidence": entity["score"],
-                    "start": entity["start"],
-                    "end": entity["end"],
+                    "label": str(entity["entity_group"]),
+                    "text": str(entity["word"]),
+                    "confidence": float(entity["score"]),  # Convert numpy.float32 to Python float
+                    "start": int(entity["start"]),
+                    "end": int(entity["end"]),
                 })
 
         # Calculate statistics
@@ -353,9 +407,9 @@ class ModelManager:
         statistics = {
             "total_entities": len(entities),
             "entity_types": entity_types,
-            "avg_confidence": sum(confidences) / len(confidences) if confidences else 0,
-            "min_confidence": min(confidences) if confidences else 0,
-            "max_confidence": max(confidences) if confidences else 0,
+            "avg_confidence": float(sum(confidences) / len(confidences)) if confidences else 0.0,
+            "min_confidence": float(min(confidences)) if confidences else 0.0,
+            "max_confidence": float(max(confidences)) if confidences else 0.0,
         }
 
         return {
@@ -470,14 +524,10 @@ class ModelManager:
         gc.collect()
         logger.info("  ✓ Ran garbage collection")
 
-        # Clear MPS cache to free GPU memory
-        try:
-            torch.mps.empty_cache()
-            logger.info("  ✓ Cleared MPS cache")
-        except Exception as e:
-            logger.warning(f"  ⚠ Failed to clear MPS cache: {e}")
+        # Clear GPU cache based on device type
+        self._clear_gpu_cache()
 
-        # Force macOS to release memory back to OS
+        # Force macOS to release memory back to OS (only on macOS)
         force_memory_release()
 
         # Give the system a moment to release memory
